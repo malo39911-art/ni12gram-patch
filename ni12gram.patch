@@ -2212,10 +2212,10 @@ index 74a01b6cd..d261d07b5 100644
                          detailCell.setTextAndValue(LocaleController.formatJoined(fromChatJoined), getString(R.string.GroupMemberJoinDate), position == infoEndRow);
                      } else if (position == restrictionReasonRow) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
-index ba347e0bd..8ccb951d2 100644
+index ba347e0bd..934cda298 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
-@@ -170,6 +170,19 @@ public class StarsController {
+@@ -170,6 +170,17 @@ public class StarsController {
      }
  
      public TL_stars.StarsAmount getBalance(boolean withMinus, Runnable loaded, boolean force) {
@@ -2224,9 +2224,7 @@ index ba347e0bd..8ccb951d2 100644
 +            if (withMinus) {
 +                ni12bal -= minus;
 +            }
-+            TL_stars.StarsAmount ni12amt = new TL_stars.StarsAmount();
-+            ni12amt.amount = Math.max(0, ni12bal);
-+            ni12amt.nanos = 0;
++            TL_stars.StarsAmount ni12amt = TL_stars.StarsAmount.ofStars(Math.max(0, ni12bal));
 +            if (loaded != null) {
 +                AndroidUtilities.runOnUIThread(loaded);
 +            }
@@ -2235,7 +2233,7 @@ index ba347e0bd..8ccb951d2 100644
          if ((!balanceLoaded || System.currentTimeMillis() - lastBalanceLoaded > 1000 * 60) && !balanceLoading || force) {
              balanceLoading = true;
              TL_stars.TL_payments_getStarsStatus req = new TL_stars.TL_payments_getStarsStatus();
-@@ -274,6 +287,9 @@ public class StarsController {
+@@ -274,6 +285,9 @@ public class StarsController {
      }
  
      public boolean balanceAvailable() {
