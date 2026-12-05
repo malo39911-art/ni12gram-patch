@@ -794,6 +794,55 @@ index 000000000..9c49a4f7a
 +        return prefs(account).contains(key(dialogId, messageId));
 +    }
 +}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/Ni12FakeGifts.java b/TMessagesProj/src/main/java/org/telegram/messenger/Ni12FakeGifts.java
+new file mode 100644
+index 000000000..b88da0751
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/Ni12FakeGifts.java
+@@ -0,0 +1,43 @@
++package org.telegram.messenger;
++
++import org.telegram.tgnet.tl.TL_stars;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++ * ni12gram: keeps fake "sent gifts" in memory only, so that after sending a
++ * gift with Fake Stars enabled, the gift also shows up in the recipient's
++ * profile gift list (not just as a chat message). This is purely local and
++ * in-memory: it is merged into the real profile gifts list after each
++ * refresh, and it is cleared when the app process is killed.
++ */
++public final class Ni12FakeGifts {
++
++    private static final Map<Long, List<TL_stars.SavedStarGift>> byDialog = new HashMap<>();
++
++    /** Record a locally "sent" gift so it appears in dialogId's profile gifts list. */
++    public static synchronized void add(long dialogId, TL_stars.SavedStarGift gift) {
++        if (gift == null) return;
++        List<TL_stars.SavedStarGift> list = byDialog.get(dialogId);
++        if (list == null) {
++            list = new ArrayList<>();
++            byDialog.put(dialogId, list);
++        }
++        list.add(0, gift);
++    }
++
++    /** Returns the fake gifts recorded for this dialog, oldest-added last. Never null. */
++    public static synchronized List<TL_stars.SavedStarGift> get(long dialogId) {
++        List<TL_stars.SavedStarGift> list = byDialog.get(dialogId);
++        if (list == null) return new ArrayList<>();
++        return new ArrayList<>(list);
++    }
++
++    public static synchronized boolean hasAny(long dialogId) {
++        List<TL_stars.SavedStarGift> list = byDialog.get(dialogId);
++        return list != null && !list.isEmpty();
++    }
++}
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/Ni12FakeStars.java b/TMessagesProj/src/main/java/org/telegram/messenger/Ni12FakeStars.java
 new file mode 100644
 index 000000000..8d3b22beb
@@ -1695,10 +1744,10 @@ index c5def272d..0ab088b15 100644
                  }
              }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
-index 264c0aa1d..2c561e672 100644
+index 264c0aa1d..4753310f9 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
-@@ -699,7 +699,61 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
+@@ -699,7 +699,73 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
          }
      }
  
@@ -1727,6 +1776,18 @@ index 264c0aa1d..2c561e672 100644
 +            java.util.ArrayList<MessageObject> arr = new java.util.ArrayList<>();
 +            arr.add(new MessageObject(currentAccount, m, true, false));
 +            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, arr, false, 0);
++
++            // ni12gram: also add this gift to the recipient's profile gifts list
++            TL_stars.TL_savedStarGift saved = new TL_stars.TL_savedStarGift();
++            saved.gift = this.starGift;
++            saved.name_hidden = anonymous;
++            saved.message = getMessage();
++            saved.from_id = m.from_id;
++            saved.date = m.date;
++            saved.msg_id = m.id;
++            saved.can_upgrade = this.starGift != null && this.starGift.can_upgrade && this.upgrade;
++            org.telegram.messenger.Ni12FakeGifts.add(dialogId, saved);
++            StarsController.getInstance(currentAccount).invalidateProfileGifts(dialogId);
 +        } catch (Throwable t) {
 +            org.telegram.messenger.FileLog.e(t);
 +        }
@@ -2217,10 +2278,10 @@ index 74a01b6cd..d261d07b5 100644
                          detailCell.setTextAndValue(LocaleController.formatJoined(fromChatJoined), getString(R.string.GroupMemberJoinDate), position == infoEndRow);
                      } else if (position == restrictionReasonRow) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
-index db863b9ac..68e993b5c 100644
+index db863b9ac..17d36dcf2 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
-@@ -7021,6 +7021,37 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
+@@ -7021,6 +7021,51 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
              giftMessageBottomSheet.setLoading(true);
          }
  
@@ -2243,6 +2304,20 @@ index db863b9ac..68e993b5c 100644
 +                    }
 +                }
 +                org.telegram.messenger.Ni12FakeStars.deduct(ni12Price);
++                // ni12gram: also add this gift to the recipient's profile gifts list
++                try {
++                    TL_stars.TL_savedStarGift ni12saved = new TL_stars.TL_savedStarGift();
++                    ni12saved.gift = gift;
++                    ni12saved.name_hidden = hideMyName;
++                    ni12saved.message = message;
++                    ni12saved.from_id = MessagesController.getInstance(currentAccount).getPeer(UserConfig.getInstance(currentAccount).getClientUserId());
++                    ni12saved.date = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
++                    ni12saved.can_upgrade = false;
++                    org.telegram.messenger.Ni12FakeGifts.add(to, ni12saved);
++                    StarsController.getInstance(currentAccount).invalidateProfileGifts(to);
++                } catch (Throwable ni12t) {
++                    org.telegram.messenger.FileLog.e(ni12t);
++                }
 +                if (boughtGift != null) {
 +                    boughtGift.onBoughtGift(gift, to, giftMessageBottomSheet != null);
 +                }
@@ -2259,7 +2334,7 @@ index db863b9ac..68e993b5c 100644
              button.setLoading(false);
              if (giftMessageBottomSheet != null) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
-index ba347e0bd..934cda298 100644
+index ba347e0bd..4fe654078 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
 @@ -170,6 +170,17 @@ public class StarsController {
@@ -2290,6 +2365,23 @@ index ba347e0bd..934cda298 100644
          return balanceLoaded;
      }
  
+@@ -3675,8 +3689,15 @@ public class StarsController {
+                         gifts.clear();
+                     }
+                     gifts.addAll(rez.gifts);
++                    // ni12gram: merge in locally "sent" fake gifts for this profile
++                    if (first && !isCollection && org.telegram.messenger.Ni12FakeGifts.hasAny(dialogId)) {
++                        java.util.List<TL_stars.SavedStarGift> ni12fake = org.telegram.messenger.Ni12FakeGifts.get(dialogId);
++                        gifts.addAll(0, ni12fake);
++                        totalCount = rez.count + ni12fake.size();
++                    } else {
++                        totalCount = rez.count;
++                    }
+                     lastOffset = rez.next_offset;
+-                    totalCount = rez.count;
+                     chat_notifications_enabled = (rez.flags & 2) != 0 ? rez.chat_notifications_enabled : null;
+                     endReached = gifts.size() > totalCount || lastOffset == null;
+                 } else {
 diff --git a/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java b/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java
 index a42fc5511..8a21c2a75 100644
 --- a/TMessagesProj/src/main/java/org/telegram/utils/recorder/audio/AudioCapture.java
