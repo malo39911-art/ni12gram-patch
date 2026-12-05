@@ -1695,10 +1695,10 @@ index c5def272d..0ab088b15 100644
                  }
              }
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
-index 264c0aa1d..83445085a 100644
+index 264c0aa1d..2c561e672 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Gifts/SendGiftSheet.java
-@@ -699,7 +699,56 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
+@@ -699,7 +699,61 @@ public class SendGiftSheet extends BottomSheetWithRecyclerListView implements No
          }
      }
  
@@ -1729,6 +1729,11 @@ index 264c0aa1d..83445085a 100644
 +            NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didReceiveNewMessages, dialogId, arr, false, 0);
 +        } catch (Throwable t) {
 +            org.telegram.messenger.FileLog.e(t);
++        }
++        // ni12gram: always stop the button spinner and close the sheet,
++        // even if building the fake local message above failed.
++        if (button != null) {
++            button.setLoading(false);
 +        }
 +        if (closeParentSheet != null) {
 +            closeParentSheet.run();
