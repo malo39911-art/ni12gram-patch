@@ -2216,6 +2216,48 @@ index 74a01b6cd..d261d07b5 100644
                      } else if (position == groupMemberJoinDateRow) {
                          detailCell.setTextAndValue(LocaleController.formatJoined(fromChatJoined), getString(R.string.GroupMemberJoinDate), position == infoEndRow);
                      } else if (position == restrictionReasonRow) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
+index db863b9ac..68e993b5c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarGiftSheet.java
+@@ -7021,6 +7021,37 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
+             giftMessageBottomSheet.setLoading(true);
+         }
+ 
++        // ni12gram: when fake stars is active, never send a real purchase to
++        // Telegram's servers for a resale/unique gift. We already have the
++        // displayed price from the (real, read-only) form lookup below, so
++        // let that happen, but short-circuit the moment a real payment
++        // would be sent and just pretend it succeeded locally.
++        if (currency == AmountUtils.Currency.STARS && org.telegram.messenger.Ni12FakeStars.isEnabled()) {
++            StarsController.getInstance(currentAccount, currency).getResellingGiftForm(gift, to, message, hideMyName, form -> {
++                button.setLoading(false);
++                if (giftMessageBottomSheet != null) {
++                    giftMessageBottomSheet.setLoading(false);
++                }
++                long ni12Price = 0;
++                if (form != null) {
++                    try {
++                        ni12Price = new PaymentFormState(currency, form).amount.asDecimal();
++                    } catch (Throwable ignore) {
++                    }
++                }
++                org.telegram.messenger.Ni12FakeStars.deduct(ni12Price);
++                if (boughtGift != null) {
++                    boughtGift.onBoughtGift(gift, to, giftMessageBottomSheet != null);
++                }
++                if (giftMessageBottomSheet != null) {
++                    AndroidUtilities.runOnUIThread(giftMessageBottomSheet::dismiss);
++                    skipDismissAnimation();
++                }
++                dismiss();
++            });
++            return;
++        }
++
+         StarsController.getInstance(currentAccount, currency).getResellingGiftForm(gift, to, message, hideMyName, form -> {
+             button.setLoading(false);
+             if (giftMessageBottomSheet != null) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
 index ba347e0bd..934cda298 100644
 --- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
