@@ -1375,6 +1375,32 @@ index 000000000..c38ed31ee
 +        return v > 1f ? 1f : (v < -1f ? -1f : v);
 +    }
 +}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+index 896c9dd67..12bc51bb2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+@@ -1084,6 +1084,21 @@ public class NotificationsController extends BaseController implements Notificat
+             FileLog.d("NotificationsController: processNewMessages msgs.size()=" + (messageObjects == null ? "null" : messageObjects.size()) + " isLast=" + isLast + " isFcm=" + isFcm + ")");
+         }
+ 
++        // ni12gram: "Forced hide" means truly silent — strip out any message
++        // belonging to a hidden dialog before any notification logic runs.
++        if (messageObjects != null && !messageObjects.isEmpty()) {
++            for (int ni12i = messageObjects.size() - 1; ni12i >= 0; ni12i--) {
++                final MessageObject ni12mo = messageObjects.get(ni12i);
++                if (ni12mo != null && org.telegram.messenger.Ni12HiddenChats.isHidden(currentAccount, ni12mo.getDialogId())) {
++                    messageObjects.remove(ni12i);
++                }
++            }
++            if (countDownLatch != null && messageObjects.isEmpty()) {
++                countDownLatch.countDown();
++                return;
++            }
++        }
++
+         if (messageObjects != null) {
+             for (int i = 0; i < messageObjects.size(); ++i) {
+                 final MessageObject messageObject = messageObjects.get(i);
 diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
 index a864a133c..ee388ce37 100644
 --- a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
@@ -2052,15 +2078,16 @@ index 2a53d6688..3eb2e7152 100644
      private void onAuthSuccess(TLRPC.TL_auth_authorization res, boolean afterSignup) {
 diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Ni12HiddenChatsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/Ni12HiddenChatsActivity.java
 new file mode 100644
-index 000000000..924ec846a
+index 000000000..572b1a3c2
 --- /dev/null
 +++ b/TMessagesProj/src/main/java/org/telegram/ui/Ni12HiddenChatsActivity.java
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,301 @@
 +package org.telegram.ui;
 +
 +import static org.telegram.messenger.LocaleController.getString;
 +
 +import android.content.Context;
++import android.os.Bundle;
 +import android.view.Gravity;
 +import android.view.View;
 +import android.view.ViewGroup;
@@ -2077,6 +2104,8 @@ index 000000000..924ec846a
 +import org.telegram.messenger.Ni12HiddenChats;
 +import org.telegram.messenger.R;
 +import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.ActionBarMenu;
++import org.telegram.ui.ActionBar.ActionBarMenuItem;
 +import org.telegram.ui.ActionBar.BackDrawable;
 +import org.telegram.ui.ActionBar.BaseFragment;
 +import org.telegram.ui.ActionBar.Theme;
@@ -2087,11 +2116,14 @@ index 000000000..924ec846a
 +import org.telegram.ui.Components.BulletinFactory;
 +
 +import java.util.ArrayList;
++import java.util.HashSet;
 +import java.util.List;
++import java.util.Set;
 +
 +/**
-+ * ni12gram: lists all dialogs hidden by "Forced hide" and lets the user
-+ * unhide them one by one.
++ * ni12gram: lists all dialogs hidden by "Forced hide".
++ * Tap a row to open that chat. Use "Select" to multi-select rows and unhide
++ * several at once.
 + */
 +public class Ni12HiddenChatsActivity extends BaseFragment {
 +
@@ -2103,6 +2135,12 @@ index 000000000..924ec846a
 +    private int chatsEndRow = -1;
 +    private int infoRow = -1;
 +    private int rowCount;
++
++    private boolean selectMode = false;
++    private final Set<Long> selectedIds = new HashSet<>();
++
++    private ActionBarMenuItem selectItem;
++    private ActionBarMenuItem unhideSelectedItem;
 +
 +    private void updateRows() {
 +        hiddenIds = new ArrayList<>(Ni12HiddenChats.getAll(currentAccount));
@@ -2121,6 +2159,52 @@ index 000000000..924ec846a
 +        }
 +    }
 +
++    private void setSelectMode(boolean enabled) {
++        selectMode = enabled;
++        if (!enabled) {
++            selectedIds.clear();
++        }
++        if (selectItem != null) {
++            selectItem.setVisibility(enabled ? View.GONE : View.VISIBLE);
++        }
++        if (unhideSelectedItem != null) {
++            unhideSelectedItem.setVisibility(enabled ? View.VISIBLE : View.GONE);
++        }
++        if (listAdapter != null) {
++            listAdapter.notifyDataSetChanged();
++        }
++    }
++
++    private void unhideSelected() {
++        if (selectedIds.isEmpty()) {
++            setSelectMode(false);
++            return;
++        }
++        int count = selectedIds.size();
++        for (long id : new ArrayList<>(selectedIds)) {
++            Ni12HiddenChats.unhide(currentAccount, id);
++        }
++        setSelectMode(false);
++        updateRows();
++        if (listAdapter != null) {
++            listAdapter.notifyDataSetChanged();
++        }
++        if (getParentActivity() != null) {
++            BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip,
++                    String.format(getString(R.string.Ni12UnhideConfirmCount), count)).show();
++        }
++    }
++
++    private void openChat(long dialogId) {
++        Bundle args = new Bundle();
++        if (dialogId > 0) {
++            args.putLong("user_id", dialogId);
++        } else {
++            args.putLong("chat_id", -dialogId);
++        }
++        presentFragment(new ChatActivity(args));
++    }
++
 +    @Override
 +    public boolean onFragmentCreate() {
 +        updateRows();
@@ -2136,10 +2220,23 @@ index 000000000..924ec846a
 +            @Override
 +            public void onItemClick(int id) {
 +                if (id == -1) {
-+                    finishFragment();
++                    if (selectMode) {
++                        setSelectMode(false);
++                    } else {
++                        finishFragment();
++                    }
++                } else if (id == 1001) {
++                    setSelectMode(true);
++                } else if (id == 1002) {
++                    unhideSelected();
 +                }
 +            }
 +        });
++
++        ActionBarMenu menu = actionBar.createMenu();
++        selectItem = menu.addItem(1001, R.drawable.msg_select);
++        unhideSelectedItem = menu.addItem(1002, R.drawable.msg_archive_hide);
++        unhideSelectedItem.setVisibility(View.GONE);
 +
 +        listAdapter = new ListAdapter(context);
 +
@@ -2153,19 +2250,39 @@ index 000000000..924ec846a
 +        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT));
 +
 +        listView.setOnItemClickListener((view, position) -> {
-+            if (chatsStartRow != -1 && position >= chatsStartRow && position < chatsEndRow) {
-+                int index = position - chatsStartRow;
-+                if (index < 0 || index >= hiddenIds.size()) {
-+                    return;
-+                }
-+                long dialogId = hiddenIds.get(index);
-+                Ni12HiddenChats.unhide(currentAccount, dialogId);
-+                updateRows();
-+                listAdapter.notifyDataSetChanged();
-+                if (getParentActivity() != null) {
-+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, getString(R.string.Ni12UnhideConfirm)).show();
-+                }
++            if (chatsStartRow == -1 || position < chatsStartRow || position >= chatsEndRow) {
++                return;
 +            }
++            int index = position - chatsStartRow;
++            if (index < 0 || index >= hiddenIds.size()) {
++                return;
++            }
++            long dialogId = hiddenIds.get(index);
++            if (selectMode) {
++                if (!selectedIds.remove(dialogId)) {
++                    selectedIds.add(dialogId);
++                }
++                listAdapter.notifyItemChanged(position);
++            } else {
++                openChat(dialogId);
++            }
++        });
++
++        listView.setOnItemLongClickListener((view, position) -> {
++            if (chatsStartRow == -1 || position < chatsStartRow || position >= chatsEndRow) {
++                return false;
++            }
++            int index = position - chatsStartRow;
++            if (index < 0 || index >= hiddenIds.size()) {
++                return false;
++            }
++            long dialogId = hiddenIds.get(index);
++            if (!selectMode) {
++                setSelectMode(true);
++                selectedIds.add(dialogId);
++                listAdapter.notifyDataSetChanged();
++            }
++            return true;
 +        });
 +
 +        return fragmentView;
@@ -2224,7 +2341,8 @@ index 000000000..924ec846a
 +                }
 +                case VIEW_TYPE_USER:
 +                default: {
-+                    view = new UserCell(mContext, 16, 0, false);
++                    UserCell cell = new UserCell(mContext, 16, 1, false);
++                    view = cell;
 +                    break;
 +                }
 +            }
@@ -2256,7 +2374,9 @@ index 000000000..924ec846a
 +                    } else {
 +                        object = MessagesController.getInstance(currentAccount).getChat(-dialogId);
 +                    }
-+                    cell.setData(object, name, getString(R.string.Ni12TapToUnhide), 0, index != hiddenIds.size() - 1);
++                    String subtitle = selectMode ? getString(R.string.Ni12TapToSelect) : getString(R.string.Ni12TapToUnhide);
++                    cell.setData(object, name, subtitle, 0, index != hiddenIds.size() - 1);
++                    cell.setChecked(selectMode && selectedIds.contains(dialogId), false);
 +                    break;
 +                }
 +            }
@@ -25591,7 +25711,7 @@ index f98c1ae02..6b3b2960e 100644
      <string name="DisableProxyWhenVpnEnabled">啟用 VPN 時停用代理</string>
      <string name="SkipOpenLinkConfirm">跳過開啟連結確認</string>
 diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
-index 668f1fbf3..f6c4e347d 100644
+index 668f1fbf3..d8d9864cb 100644
 --- a/TMessagesProj/src/main/res/values/strings.xml
 +++ b/TMessagesProj/src/main/res/values/strings.xml
 @@ -1,6 +1,6 @@
@@ -25602,7 +25722,7 @@ index 668f1fbf3..f6c4e347d 100644
      <string name="AppNameBeta">Telegram Beta</string>
      <string name="LanguageName">English</string>
      <string name="English">English</string>
-@@ -11551,4 +11551,35 @@
+@@ -11551,4 +11551,37 @@
      <string name="CreateManagedBotUsernameBotLimit">This bot already has a Premium username. Remove it before adding another.</string>
      <string name="CreateManagedBotUsernameSuffixMissing">The username must end in %1$s.</string>
      <string name="CreateManagedBotUsernameCheckFailed">Couldn\'t check this username. Please try again.</string>
@@ -25631,9 +25751,11 @@ index 668f1fbf3..f6c4e347d 100644
 +    <string name="Ni12ForcedHideConfirm">%d chat(s) hidden</string>
 +    <string name="Ni12HiddenChatsTitle">Hidden chats</string>
 +    <string name="Ni12NoHiddenChats">No hidden chats yet.\n\nSelect chats in the chats list, then tap "Force hide" to hide them.</string>
-+    <string name="Ni12HiddenChatsInfo">Hidden chats are completely removed from your chats list and never show notifications. Tap a chat here to unhide it.</string>
-+    <string name="Ni12TapToUnhide">Tap to unhide</string>
++    <string name="Ni12HiddenChatsInfo">Hidden chats are completely removed from your chats list and never show notifications. Tap a chat here to open it, or use "Select" to unhide several at once.</string>
++    <string name="Ni12TapToUnhide">Tap to open</string>
++    <string name="Ni12TapToSelect">Tap to select</string>
 +    <string name="Ni12UnhideConfirm">Chat unhidden</string>
++    <string name="Ni12UnhideConfirmCount">%d chat(s) unhidden</string>
 +    <string name="Ni12EditHistory">Edit history</string>
 +    <string name="Ni12EditHistoryTitle">Previous versions</string>
 +    <string name="Ni12NoEditHistory">No previous versions saved for this message.</string>
